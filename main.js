@@ -2566,6 +2566,10 @@ const handlers = {
   },
 
   'nexus-install-file': async (_e, { modId, fileId, name }) => {
+    // (ids from the renderer: whole numbers only, so planNexusInstall's ===
+    // matches the stored ids and an update replaces instead of duplicating)
+    modId = nexus.nexusId(modId, 'mod');
+    fileId = nexus.nexusId(fileId, 'file');
     const token = await nexusAccessToken();
     if (!nexusUser) { try { mergeNexusUser(await nexus.validateToken(token)); } catch (err) { throw new Error(err.message); } }
     if (!nexusUser.isPremium) {
@@ -2668,10 +2672,8 @@ const handlers = {
   // handleNxm (same planNexusInstall rules).
   'nexus-install-optional': async (_e, { modId, fileId, parentId }) => {
     // (ids from the renderer go into Nexus URLs: whole numbers only)
-    modId = Number(modId);
-    if (!Number.isInteger(modId) || modId <= 0) throw new Error('That is not a Nexus mod id.');
-    fileId = Number(fileId);
-    if (!Number.isInteger(fileId) || fileId <= 0) throw new Error('That is not a Nexus file id.');
+    modId = nexus.nexusId(modId, 'mod');
+    fileId = nexus.nexusId(fileId, 'file');
     const token = await nexusAccessToken();
     if (!nexusUser) { try { mergeNexusUser(await nexus.validateToken(token)); } catch (err) { throw new Error(err.message); } }
     const parentMod = parentId ? store.getMod(parentId) : null;

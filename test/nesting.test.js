@@ -257,3 +257,37 @@ test('the ZCSDK Runtime parts can never be grouped', async () => {
     assert.throws(() => f.engine.attachChild(fake.id, rt.id), /ZCSDK Runtime/);
   } finally { f.cleanup(); }
 });
+
+test('uninstall survives a hand-edited parentId cycle and removes the whole loop', async () => {
+  const f = fixture();
+  try {
+    const { parent, child } = await parentAndChild(f);
+    f.store.getMod(parent.id).parentId = child.id; // A -> B -> A
+    f.engine.uninstall(parent.id);
+    assert.strictEqual(f.store.getMod(parent.id), null);
+    assert.strictEqual(f.store.getMod(child.id), null);
+  } finally { f.cleanup(); }
+});
+
+test('parent uninstall checks the whole group first: a running game removes nothing', async () => {
+  const f = fixture();
+  try {
+    const { parent, child } = await parentAndChild(f);
+    const second = await f.engine.install(f.src(pak('Second')), { parentId: parent.id });
+    f.engine.setEnabled(parent.id, false); // the group is out of the game ...
+    f.store.getMod(second.id).enabled = true; // ... except the LAST child (hand-edited)
+    f.engine.gameRunning = () => true;
+    assert.throws(() => f.engine.uninstall(parent.id), /Close Star Wars Zero Company/);
+    for (const id of [parent.id, child.id, second.id]) assert.ok(f.store.getMod(id), 'nothing removed');
+    assert.ok(fs.existsSync(f.store.modLibraryDir(child.id)), 'first child still in the library');
+  } finally { f.cleanup(); }
+});
+
+test('nexusId turns renderer ids into the whole numbers origin ids are stored as', () => {
+  const nexus = require('../lib/nexus');
+  assert.strictEqual(nexus.nexusId('123', 'mod'), 123);
+  assert.strictEqual(nexus.nexusId(45, 'file'), 45);
+  for (const bad of ['', '0', '-3', '1.5', 'abc', null, undefined]) {
+    assert.throws(() => nexus.nexusId(bad, 'file'), /not a Nexus file id/);
+  }
+});

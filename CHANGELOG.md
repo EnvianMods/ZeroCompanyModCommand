@@ -1,6 +1,8 @@
 # Zero Company Mod Command — Changelog
 
-## Unreleased
+## v1.9.25 (2026-12-01)
+
+Released as public 1.0.16.
 
 **Optional files and grouped mods**
 - Each mod on the Command Deck has an Optional files button. For a mod from
@@ -30,6 +32,10 @@
 - The button you pressed shows its own download percentage.
 - If the panel's saved sign-in couldn't be read back after a restart, the log
   and the support report say why.
+
+**Bundled ZCSDK Runtime 0.15.3**
+- The offline copy that ships with Mod Command is now ZCSDK Runtime 0.15.3
+  (ZCSDKBridge 0.7.3, ZCSDKLoader 1.8.57), with its checksum recorded.
 
 ## v1.9.24 (2026-11-12)
 

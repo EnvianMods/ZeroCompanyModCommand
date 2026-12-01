@@ -41,3 +41,24 @@ test('client hints fill only secure requests that lack them', () => {
   assert.strictEqual(withClientHints(plain, 'http://example.com/', HINTS), plain);
   assert.strictEqual(withClientHints(plain, 'https://www.nexusmods.com/', null), plain);
 });
+
+test('cookie-loss marker: missing after it was planted is reported; first run and present are fine', () => {
+  const { cookieMarkerCheck, COOKIE_MARKER } = require('../lib/nexus-panel');
+  assert.strictEqual(COOKIE_MARKER.host, 'mc-cookie-check.invalid');
+  const mark = { name: 'mc_cookie_check', domain: 'mc-cookie-check.invalid' };
+  const other = { name: 'mc_cookie_check', domain: 'evil.example' };
+  assert.deepStrictEqual(cookieMarkerCheck([mark], '2026-12-01T00:00:00Z'), { marker: true, problem: null });
+  assert.deepStrictEqual(cookieMarkerCheck([], null), { marker: false, problem: null }, 'first run: nothing planted yet');
+  const lost = cookieMarkerCheck([other], '2026-12-01T00:00:00Z');
+  assert.strictEqual(lost.marker, false);
+  assert.match(lost.problem, /could not be read back/);
+  assert.deepStrictEqual(cookieMarkerCheck(null, '2026-12-01T00:00:00Z'), { marker: false, problem: null }, 'unreadable store is reported by the caller');
+});
+
+test('the support report carries the panel cookie line', () => {
+  const { createPanelDiary } = require('../lib/nexus-panel');
+  const d = createPanelDiary();
+  assert.ok(d.reportLines().includes('Panel cookies: no problem detected'));
+  d.cookieProblem('lost');
+  assert.ok(d.reportLines().includes('Panel cookies: lost'));
+});

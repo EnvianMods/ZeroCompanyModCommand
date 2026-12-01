@@ -1149,6 +1149,8 @@ app.whenReady().then(() => {
       if (d.statusCode >= 400 && d.webContentsId && d.resourceType !== 'mainFrame') panelDiary.subresource(d.webContentsId, d.url, d.statusCode);
     });
   } catch (err) { log('error', `nexus panel error counting could not be set up: ${err.message}`); }
+  // Did the panel's saved cookies (the Nexus sign-in) survive the restart?
+  checkPanelCookieStore().catch((err) => log('warn', `nexus panel: cookie store check failed (${err.message})`));
   // Load the stored OAuth tokens — and throw away any credential an older
   // build left behind.
   try { initNexusAuth(); } catch (err) { log('error', `Nexus sign-in state could not be read: ${err.message}`); }
@@ -3793,6 +3795,43 @@ function buildSupportReport() {
 }
 
 handlers['support-report'] = async () => ({ text: buildSupportReport() });
+
+// The panel's cookie-loss marker (lib/nexus-panel.js cookieMarkerCheck): the
+// note in the app data says a marker was planted; a missing marker next start
+// means the stored cookies were not readable or were deleted.
+function cookieMarkerFile() { return path.join(store.dataDir, 'nexus-panel-cookies.json'); }
+
+async function plantCookieMarker(ses) {
+  await ses.cookies.set({
+    url: nexusPanel.COOKIE_MARKER.url, name: nexusPanel.COOKIE_MARKER.name, value: '1',
+    secure: true, httpOnly: true, sameSite: 'strict',
+    expirationDate: Math.floor(Date.now() / 1000) + 400 * 24 * 3600,
+  });
+  try { await ses.cookies.flushStore(); } catch (_) {}
+  fs.writeFileSync(cookieMarkerFile(), JSON.stringify({ planted: new Date().toISOString() }));
+}
+
+async function checkPanelCookieStore() {
+  const ses = session.fromPartition('persist:nexus');
+  const problems = [];
+  try {
+    if (!safeStorage.isEncryptionAvailable()) problems.push('the OS key store is not available, so the panel cookies cannot be kept encrypted');
+  } catch (_) {}
+  let cookies = null;
+  try { cookies = await ses.cookies.get({}); } catch (err) { problems.push(`its cookies could not be read (${err.message})`); }
+  let planted = null;
+  try { planted = JSON.parse(fs.readFileSync(cookieMarkerFile(), 'utf8')).planted || null; } catch (_) {}
+  const { marker, problem } = nexusPanel.cookieMarkerCheck(cookies, planted);
+  if (problem) problems.push(problem);
+  if (cookies && !marker) {
+    try { await plantCookieMarker(ses); } catch (err) { problems.push(`the cookie check marker could not be saved (${err.message})`); }
+  }
+  if (problems.length) {
+    const text = problems.join('; ');
+    log('warn', `nexus panel: cookie problem: ${text}`);
+    panelDiary.cookieProblem(text);
+  }
+}
 
 // The embedded Nexus panel reports its state changes here (for the log and
 // the support report). Only known kinds and plain fields are taken.

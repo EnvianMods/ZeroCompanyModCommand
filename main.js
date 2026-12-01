@@ -797,8 +797,9 @@ async function handleNxm(rawUrl) {
     // Ends the renderer's "Waiting for Nexus download" chip for this file
     // (free downloads finished in the player's own web browser).
     sendEvent({ type: 'nxm-received', modId: link.modId, fileId: link.fileId });
-    // Which row asked for it (an optional file's row), taken before the download.
-    const pendingWeb = pendingWebDownloads.take(link.modId, link.fileId);
+    // Which row asked for it (an optional file's row). Only read here: it is
+    // taken after the install went through, so a failed try keeps it.
+    const pendingWeb = pendingWebDownloads.peek(link.modId, link.fileId);
     const token = await nexusAccessToken();
     sendEvent({ type: 'toast', message: `Nexus download requested (mod ${link.modId})…` });
     let info = null;
@@ -883,6 +884,7 @@ async function handleNxm(rawUrl) {
     } finally {
       fs.rmSync(dest, { force: true });
     }
+    if (pendingWeb) pendingWebDownloads.take(link.modId, link.fileId);
     sendEvent({ type: 'state', state: fullState() });
   } catch (err) {
     log('error', `nxm install failed: ${err.message}`);

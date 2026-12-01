@@ -26,6 +26,21 @@ test('pendingWebDownloads maps the returning nxm:// to the asking row, once, and
   assert.strictEqual(p.take(12, 345), null, 'stale entries never re-parent');
 });
 
+test('a failed nxm try keeps the row: peek does not consume, take after success does', () => {
+  const p = createPendingWebDownloads();
+  p.remember(12, 345, 'row-a');
+  // handleNxm's flow: peek, then the token / download throws before any take.
+  const tryInstall = (fail) => {
+    const pending = p.peek('12', '345');
+    if (fail) throw new Error('download failed');
+    if (pending) p.take('12', '345');
+    return pending;
+  };
+  assert.throws(() => tryInstall(true), /download failed/);
+  assert.deepStrictEqual(tryInstall(false).parentId, 'row-a', 'the retried link still lands under the row');
+  assert.strictEqual(p.peek(12, 345), null, 'taken after the successful install');
+});
+
 test('pinPlanToParent: the asking row is the parent; its child for this file (or older on the chain) is replaced', () => {
   const chain = (updates, from) => (updates || []).filter((u) => u.old === from).map((u) => u.new);
   const parent = { id: 'P' };

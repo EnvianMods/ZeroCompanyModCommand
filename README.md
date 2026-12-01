@@ -287,6 +287,41 @@ automatically for IoStore package inspection; a different copy can be selected i
   `Retry-After` on a 429, keeps at most two requests in flight, and background
   work (the hourly update check, the file-name index) leaves a reserve for your
   own clicks and reschedules itself rather than spending it.
+- **Optional files** *(experimental)*: a Nexus page usually offers more than
+  its main download: alternative textures, patches, hotfixes. Every
+  Nexus-linked row on the Command Deck has an **⊕ Optional files** button that
+  lists the mod's OPTIONAL / UPDATE / MISCELLANEOUS files (never its MAIN or
+  old versions, which the ⧗ picker owns) with size, date and the author's
+  description, marking the ones already installed. The list is read with the
+  signed-in Nexus account (OAuth). Installing one keeps it as a *child* of the
+  mod: a full mod record of its own (`parentId` on the record, plus
+  `origin.category` and `origin.fileName`), so it has its own files, load-order
+  slot, conflict detection, version vault and update line, but it is shown
+  nested under the mod behind a "▸ N optional files" caret, with its own switch
+  and remove button. Updating the mod's main file leaves the optional files
+  alone, and an optional file only follows the site's own update chain, never
+  the newest main file. Free accounts get the same flow through the embedded
+  Nexus panel: "Mod Manager Download" on an optional file lands it under the
+  mod it belongs to.
+- **Grouping mods you installed yourself** *(experimental)*: the **⊕ Optional
+  files** button is on every mod, linked or not, signed in or not. Its
+  **ALREADY INSTALLED** section lists the other installed mods that can be
+  grouped under this one; **⇲ Group under &lt;mod&gt;** moves the row into the
+  mod's nested list. Such a child is marked `grouping:"manual"` (downloads from
+  a mod page are `"nexus"`, as are records without the field) and has a
+  **⇱ Ungroup** button that returns it to a row of its own with its on/off
+  state kept. A downloaded optional file leaves only by ✕ remove, so a later
+  re-download cannot land beside it as a duplicate. Nesting is one level deep;
+  the ZCSDK Runtime parts cannot be grouped. IPC: `groupable-mods`,
+  `group-optional`, `ungroup-optional`; engine: `attachChild` / `detachChild`.
+- **Parent and child rules** (every path: switches, Enable/Disable all,
+  profiles, Import, updates, rollbacks, startup repair, ZC Unlocked add-ons
+  waiting for ZC Unlocked, "Reinstall as ZC Unlocked add-on"): a child is off
+  while its parent is off and can't be switched on until the parent is on;
+  turning the parent back on leaves its children as they were; uninstalling
+  the parent removes its children; updating, rolling back or reinstalling the
+  parent keeps them under the new copy. Records without `parentId` load as
+  top-level mods, with nothing migrated.
 - **UE4SS: one source, kept current** — Mod Command installs, updates and
   switches to exactly one UE4SS: Nexus mod 9 **"UE4SS for Star Wars Zero
   Company"** (UE4SS plus this game's signatures, loader settings and helpers;

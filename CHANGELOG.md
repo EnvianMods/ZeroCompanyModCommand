@@ -1,5 +1,24 @@
 # Zero Company Mod Command — Changelog
 
+## Unreleased
+
+**Optional files and grouped mods**
+- Each mod on the Command Deck has an Optional files button. For a mod from
+  Nexus Mods it lists the page's optional, update and miscellaneous files, and
+  installing one adds it under the mod instead of replacing the mod. Free
+  accounts get the mod's Files page in the app, as with other downloads.
+- You can also group a mod you installed yourself under another mod, and
+  ungroup it again later.
+- An archive that holds several mods installs as one pack: the first mod is the
+  pack's row and the others sit under it.
+- Optional files show nested under their mod, each with its own switch and
+  remove button. Turning the mod off turns them off too, and they can't be
+  switched on while the mod is off. Turning the mod back on leaves them as
+  they were. Uninstalling the mod removes them.
+- An optional file only updates to a newer copy of the same file, never to the
+  mod's main download.
+- Your existing mod list loads as before. Nothing is changed or moved.
+
 ## v1.9.24 (2026-11-12)
 
 Released as public 1.0.15.

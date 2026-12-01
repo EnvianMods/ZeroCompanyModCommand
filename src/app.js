@@ -84,6 +84,39 @@ async function call(fn, ...args) {
   return res.data;
 }
 
+// Download % on the button that asked. main.js tags each download's progress
+// event with a key (nexus:<modId>[:<fileId>], github:<repo>), and a button
+// registered for a key shows the percentage in place while its own call runs.
+// The returned function puts the label back.
+const inlineProgress = new Map(); // key -> Set<button>
+function trackProgress(btn, key) {
+  if (!btn || !key) return () => {};
+  const label = btn.textContent;
+  let set = inlineProgress.get(key);
+  if (!set) inlineProgress.set(key, (set = new Set()));
+  set.add(btn);
+  return () => {
+    set.delete(btn);
+    if (!set.size && inlineProgress.get(key) === set) inlineProgress.delete(key);
+    btn.textContent = label;
+  };
+}
+function inlineProgressUpdate(p) {
+  if (!p.key || typeof p.received !== 'number') return;
+  const text = p.total
+    ? `⭳ ${Math.min(100, Math.floor((p.received / p.total) * 100))}%`
+    : `⭳ ${(p.received / 1048576).toFixed(1)} MB`;
+  for (const [key, set] of inlineProgress) {
+    if (p.key === key || p.key.startsWith(`${key}:`)) for (const b of set) b.textContent = text;
+  }
+}
+function progressKeyFor(mod) {
+  const o = mod && mod.origin;
+  if (!o) return null;
+  return o.type === 'github' ? `github:${o.repo}` : (o.type === 'nexus' ? `nexus:${o.modId}` : null);
+}
+const UE4SS_PROGRESS_KEY = 'nexus:9'; // "UE4SS for Star Wars Zero Company" is Nexus mod 9
+
 // A change was refused because Mod Command could not confirm the game is
 // closed (the game-running check did not finish). The toast offers "Check
 // again": a fresh check, and when the game is closed the same action runs
@@ -537,9 +570,10 @@ function buildUpdateButton(mod) {
     : `⬆ ${mod.updateInfo.latest} on Nexus`;
   el.title = mod.updateInfo.auto
     ? `Update from ${mod.updateInfo.current} to ${mod.updateInfo.latest}`
-    : `v${mod.updateInfo.latest} is out (you have ${mod.updateInfo.current}). Opens the Files page — press "Mod Manager Download" and it updates in place.`;
+    : `v${mod.updateInfo.latest} is out (you have ${mod.updateInfo.current}). Opens the update's download page on Nexus Mods, and it updates in place once the download starts.`;
   el.addEventListener('click', async () => {
     el.disabled = true;
+    const untrack = trackProgress(el, progressKeyFor(mod));
     try {
       const res = await call('updateMod', mod.id);
       if (!res) return;
@@ -548,11 +582,12 @@ function buildUpdateButton(mod) {
         render();
         toast(`“${mod.name}” updated to ${mod.updateInfo.latest}.`);
       } else if (res.opened === 'embed') {
-        openNexusDownload(mod.name, res.url);
+        openEmbedAnswer(res, mod.name);
       } else if (res.opened === 'website') {
         toast('Files page opened — press “Mod Manager Download” and the update installs in place.', 'info', 9000);
       }
     } finally {
+      untrack();
       el.disabled = false;
       progressToastIdle();
     }
@@ -1786,6 +1821,7 @@ function renderSettings() {
   $('#set-theme').value = currentTheme();
   $('#chk-close-on-launch').checked = !!state.settings.closeOnLaunch;
   $('#chk-reduced-motion').checked = !!state.settings.reducedMotion;
+  $('#set-nexus-via').value = state.settings.nexusDownloadVia === 'browser' ? 'browser' : 'panel';
   $('#chk-keep-pak-names').checked = !!state.settings.keepOriginalPakNames;
   // Game update freeze
   const uf = state.updateFreeze || {};
@@ -1992,7 +2028,7 @@ async function openUe4ssVersionsModal() {
     else {
       act.addEventListener('click', async () => {
         act.disabled = true;
-        try { await onClick(); } finally { act.disabled = false; progressToastIdle(); }
+        try { await onClick(act); } finally { act.disabled = false; progressToastIdle(); }
       });
     }
     r.append(info, act);
@@ -2018,15 +2054,15 @@ async function openUe4ssVersionsModal() {
     else badges.push('older upload');
     if (isCur) badges.push('installed');
     else if (isMain && o.origin === 'nexus' && cur && cur.source === 'nexus') badges.push(`newer than your v${cur.version || '?'}`);
-    const install = async () => {
+    const install = async (btn) => {
       if (!data.signedIn) { $('#ue4ss-versions-modal').classList.add('hidden'); await ue4ssSignInOrView(); return; }
-      if (!data.isPremium) { $('#ue4ss-versions-modal').classList.add('hidden'); openNexusDownload(ue4ssNexusName, data.nexusUrl); toast('Press Mod Manager Download on the file you want and Mod Command installs it — your UE4SS mods, mods.txt and settings are kept.', 'info', 9000); return; }
-      const res = await call('installUe4ss', { nexusFileId: nx.fileId });
+      const untrack = trackProgress(btn, UE4SS_PROGRESS_KEY);
+      let res;
+      try { res = await call('installUe4ss', { nexusFileId: nx.fileId }); } finally { untrack(); }
       if (!res) return;
       if (res.opened === 'embed') {
         $('#ue4ss-versions-modal').classList.add('hidden');
-        openNexusDownload(res.name, res.url);
-        if (res.hint) toast(res.hint, 'info', 9000);
+        openEmbedAnswer(res, ue4ssNexusName);
         return;
       }
       state = res.state;
@@ -2036,7 +2072,7 @@ async function openUe4ssVersionsModal() {
     };
     row(`${nx.name} v${nx.version || '?'} — ${badges.join(' · ')}`,
       [nx.modName || 'Nexus mod 9', nx.size ? `${(nx.size / 1048576).toFixed(1)} MB` : null, nx.publishedAt ? new Date(nx.publishedAt).toLocaleDateString() : null, tested, nx.fileDescription || null].filter(Boolean).join(' · '),
-      data.isPremium ? (isCur ? '⭳ Reinstall' : '⭳ Install') : (data.signedIn ? 'Files page ↗' : 'Sign in to install ↗'),
+      data.signedIn ? (isCur ? '⭳ Reinstall' : '⭳ Install') : 'Sign in to install ↗',
       install);
   }
 
@@ -2084,13 +2120,14 @@ async function ue4ssSignInOrView(info) {
 // { nexusFileId } = one specific file. A free account is sent to the embedded
 // Nexus page; a signed-out one is offered the sign-in (or the page). Returns
 // the install result, or null when nothing was installed.
-async function runUe4ssInstall(arg) {
-  const res = await call('installUe4ss', arg);
+async function runUe4ssInstall(arg, btn) {
+  const untrack = trackProgress(btn, UE4SS_PROGRESS_KEY);
+  let res;
+  try { res = await call('installUe4ss', arg); } finally { untrack(); }
   if (!res) return null;
   if (res.needsSignIn) return ue4ssSignInOrView(res);
   if (res.opened === 'embed') {
-    openNexusDownload(res.name, res.url);
-    if (res.hint) toast(res.hint, 'info', 9000);
+    openEmbedAnswer(res, res.name);
     return null;
   }
   state = res.state;
@@ -2112,7 +2149,7 @@ $('#btn-ue4ss-switch').addEventListener('click', () => ue4ssInstallFrom($('#btn-
 async function ue4ssInstallFrom(btn) {
   btn.disabled = true;
   try {
-    const res = await runUe4ssInstall();
+    const res = await runUe4ssInstall(undefined, btn);
     if (res) ue4ssInstalledToast(res);
   } finally {
     btn.disabled = false;
@@ -2232,6 +2269,7 @@ async function offerZcsdkRuntime(needing) {
 $('#set-theme').addEventListener('change', (e) => { applyTheme(e.target.value); saveSetting({ theme: currentTheme() }); });
 $('#chk-close-on-launch').addEventListener('change', (e) => saveSetting({ closeOnLaunch: e.target.checked }));
 $('#chk-reduced-motion').addEventListener('change', (e) => saveSetting({ reducedMotion: e.target.checked }));
+$('#set-nexus-via').addEventListener('change', (e) => saveSetting({ nexusDownloadVia: e.target.value }));
 // Renames files in the game (every enabled pak mod is redeployed), so it has
 // its own call; a refusal (game running, a name two mods share) leaves the
 // switch where it was.
@@ -2529,12 +2567,14 @@ function buildBrowseCard(m) {
     installBtn.title = `Update “${updateEntry.name}” to ${updateEntry.updateInfo.latest}`;
     installBtn.addEventListener('click', async () => {
       installBtn.disabled = true;
+      const untrack = trackProgress(installBtn, progressKeyFor(updateEntry));
       try {
         const res = await call('updateMod', updateEntry.id);
         if (res && res.updated) { state = res.state; render(); toast(`“${updateEntry.name}” updated.`); }
-        else if (res && res.opened === 'embed') openNexusDownload(updateEntry.name, res.url);
+        else if (res && res.opened === 'embed') openEmbedAnswer(res, updateEntry.name);
         else if (res && res.opened === 'website') toast('Files page opened — press “Mod Manager Download” and the update installs in place.', 'info', 8000);
       } finally {
+        untrack();
         installBtn.disabled = false;
         progressToastIdle();
       }
@@ -2565,8 +2605,10 @@ function buildBrowseCard(m) {
     : 'Opens the mod’s Files tab — click “Mod Manager Download” there and it installs here automatically';
   installBtn.addEventListener('click', async () => {
     installBtn.disabled = true;
+    const untrack = trackProgress(installBtn, `nexus:${m.modId}`);
     try {
       const res = await call('installRemote', m.modId, m.name);
+      untrack();
       if (!res) return;
       if (res.choose) {
         // More than one current main file — the user picks which one.
@@ -2576,7 +2618,7 @@ function buildBrowseCard(m) {
           choice: true,
         });
       } else if (res.opened === 'embed') {
-        openNexusDownload(m.name, res.url);
+        openEmbedAnswer(res, m.name);
       } else if (res.opened === 'website') {
         toast(`Files page opened for “${m.name}” — press “Mod Manager Download” and it will install here automatically.`, 'info', 9000);
       } else if (res.pendingFomod) {
@@ -2623,7 +2665,7 @@ async function openNexusVersionsModal(m, opts = {}) {
   $('#nexus-versions-sub').textContent = opts.sub ? `“${m.name}” — ${opts.sub}` : `“${m.name}” — every file its Nexus page offers, newest first. ` +
     (data.isPremium
       ? 'Installing a different version replaces the installed one (the old version goes to the vault).'
-      : 'Free accounts: the site must start the download — open the files page, and the “Mod Manager Download” button of the file you pick installs exactly that version here.');
+      : 'Free accounts: the download starts on Nexus Mods. The version you pick opens at its own download page and installs here.');
   const list = $('#nexus-versions-list');
   list.innerHTML = '';
   if (!data.files.length) {
@@ -2647,16 +2689,18 @@ async function openNexusVersionsModal(m, opts = {}) {
     info.append(name, meta);
     const act = document.createElement('button');
     act.className = 'btn tiny primary';
-    if (data.isPremium || opts.choice) {
+    {
       act.textContent = opts.choice ? '⭳ Install this file' : '⭳ Install this version';
       act.addEventListener('click', async () => {
         act.disabled = true;
+        const untrack = trackProgress(act, `nexus:${m.modId}`);
         try {
           const res = await call('nexusInstallFile', m.modId, f.fileId, m.name);
+          untrack();
           if (!res) return;
           if (res.opened === 'embed') {
             $('#nexus-versions-modal').classList.add('hidden');
-            openNexusDownload(m.name, res.url);
+            openEmbedAnswer(res, m.name);
           } else if (res.installed) {
             state = res.state;
             render();
@@ -2674,10 +2718,6 @@ async function openNexusVersionsModal(m, opts = {}) {
           progressToastIdle();
         }
       });
-    } else {
-      act.textContent = 'Files page ↗';
-      act.className = 'btn tiny';
-      act.addEventListener('click', () => call('openExternal', `${m.url}?tab=files`));
     }
     row.append(info, act);
     list.appendChild(row);
@@ -2794,7 +2834,7 @@ async function renderNexusOptionalSection(mod) {
     `Each installs under “${mod.name}” with its own on/off switch, and is removed if you uninstall the mod. ` +
     (data.isPremium
       ? 'Installing one downloads it straight away.'
-      : 'Free accounts: the site must start the download — open the files page and press the “Mod Manager Download” button of the file you want; it installs here as an optional file.');
+      : 'Free accounts: the download starts on Nexus Mods. The file you pick opens at its own download page and installs here as an optional file.');
   list.innerHTML = '';
   if (!data.files.length) {
     const empty = document.createElement('div');
@@ -2834,12 +2874,14 @@ async function renderNexusOptionalSection(mod) {
     acts.className = 'optional-acts';
     const install = async (btn, reinstall) => {
       btn.disabled = true;
+      const untrack = trackProgress(btn, `nexus:${modId}:${f.fileId}`);
       try {
         const res = await call('nexusInstallOptional', modId, f.fileId, parentId);
+        untrack();
         if (!res) return;
         if (res.opened === 'embed') {
           $('#optional-files-modal').classList.add('hidden');
-          openNexusDownload(res.name || mod.name, res.url);
+          openEmbedAnswer(res, mod.name);
           return;
         }
         if (res.pendingFomod) {
@@ -2872,7 +2914,7 @@ async function renderNexusOptionalSection(mod) {
       done.disabled = true;
       done.title = 'Already installed as an optional file of this mod — switch it off or remove it on the Command Deck.';
       acts.appendChild(done);
-      if (data.isPremium) {
+      {
         const again = document.createElement('button');
         again.className = 'btn ghost tiny';
         again.textContent = 'Reinstall';
@@ -2880,18 +2922,11 @@ async function renderNexusOptionalSection(mod) {
         again.addEventListener('click', () => install(again, true));
         acts.appendChild(again);
       }
-    } else if (data.isPremium) {
+    } else {
       const act = document.createElement('button');
       act.className = 'btn tiny primary';
       act.textContent = '⭳ Install';
       act.title = `Install “${f.name}” as an optional file of “${mod.name}”`;
-      act.addEventListener('click', () => install(act, false));
-      acts.appendChild(act);
-    } else {
-      const act = document.createElement('button');
-      act.className = 'btn tiny';
-      act.textContent = 'Files page ↗';
-      act.title = 'Opens the mod’s Files tab — press “Mod Manager Download” on this file and it installs here as an optional file';
       act.addEventListener('click', () => install(act, false));
       acts.appendChild(act);
     }
@@ -3091,10 +3126,13 @@ function buildForgeCard(m) {
     installBtn.title = `Update “${forgeUpdate.name}” to ${forgeUpdate.updateInfo.latest}`;
     installBtn.addEventListener('click', async () => {
       installBtn.disabled = true;
+      const untrack = trackProgress(installBtn, progressKeyFor(forgeUpdate));
       try {
         const res = await call('updateMod', forgeUpdate.id);
         if (res && res.updated) { state = res.state; render(); toast(`“${forgeUpdate.name}” updated.`); }
+        else if (res && res.opened === 'embed') openEmbedAnswer(res, forgeUpdate.name);
       } finally {
+        untrack();
         installBtn.disabled = false;
         progressToastIdle();
       }
@@ -3447,7 +3485,10 @@ async function checkNexusPage(view) {
   if (!challenge && nexusDl.challenge) panelEvent('challenge-passed', { url });
   nexusDl.challenge = challenge;
   if (/users\.nexusmods\.com\/auth/i.test(url)) panelEvent('signin-page', { url });
-  if (challenge) { showNexusTrouble(null); return; }
+  if (challenge) {
+    showNexusTrouble('Nexus Mods is checking this browser. Complete the check here. If it keeps failing, choose “My web browser” in Settings → Nexus Mods, or use Open in browser.');
+    return;
+  }
   let oops = false;
   try { oops = !!(await view.executeJavaScript(`(${nexusErrorPageCheck.toString()})()`, true)); } catch (_) {}
   if (oops) {
@@ -3505,6 +3546,105 @@ function openNexusDownload(name, url, opts = {}) {
   }, 5000);
 }
 window.openNexusDownload = openNexusDownload; // reachable for verification harness
+
+// Opens a main-process answer { opened:'embed', url, name, file?, hint? }:
+// the in-app panel, or the player's own web browser when Settings says so.
+function openEmbedAnswer(res, fallbackName) {
+  const name = res.name || fallbackName;
+  if (nexusViaBrowser()) { openBrowserDownload(res, name); return; }
+  openNexusDownload(name, res.url);
+  if (res.hint) toast(res.hint, 'info', 9000);
+}
+
+// ------------------------------------------ free downloads in the web browser
+// Settings -> Nexus Mods -> "Where to finish free downloads" = My web browser:
+// the file's download page (or, for Install, the Files tab) opens in the
+// system browser, where the player is usually signed in already. Nothing is
+// clicked for them. Nexus's Slow download hands back nxm://, which reaches
+// this app through the OS handler. Each download waits as a chip until main
+// reports its nxm:// ('nxm-received'), for 15 minutes at most.
+const NEXUS_BROWSER_WAIT_MS = 15 * 60 * 1000;
+const nexusPending = new Map(); // `${modId}:${fileId}` (or `${modId}:*`) -> { name, timer }
+
+function nexusViaBrowser() {
+  return !!(state && state.settings && state.settings.nexusDownloadVia === 'browser');
+}
+
+function renderNexusPending() {
+  const box = $('#nexus-pending');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const [key, p] of nexusPending) {
+    const chip = document.createElement('div');
+    chip.className = 'nexus-pending-chip';
+    chip.title = 'Press Slow download on the Nexus Mods page in your browser. The file installs here when Nexus hands it over.';
+    const label = document.createElement('span');
+    label.textContent = `Waiting for Nexus download… ${p.name}`;
+    const x = document.createElement('button');
+    x.className = 'nexus-pending-x';
+    x.textContent = '✕';
+    x.title = 'Stop waiting for this download';
+    x.setAttribute('aria-label', `Stop waiting for ${p.name}`);
+    x.addEventListener('click', () => clearNexusPending(key));
+    chip.append(label, x);
+    box.appendChild(chip);
+  }
+}
+
+function clearNexusPending(key) {
+  const p = nexusPending.get(key);
+  if (!p) return false;
+  clearTimeout(p.timer);
+  nexusPending.delete(key);
+  renderNexusPending();
+  return true;
+}
+
+// Once: nxm:// links don't open in Mod Command yet, so explain what
+// registering takes over and offer it. Resolves once the player has chosen.
+function askNxmRegistration() {
+  return new Promise((resolve) => {
+    const modal = $('#nxm-browser-modal');
+    const reg = $('#btn-nxm-browser-register');
+    const skip = $('#btn-nxm-browser-skip');
+    const done = async (register) => {
+      modal.classList.add('hidden');
+      reg.onclick = null; skip.onclick = null;
+      if (register) {
+        const data = await call('registerNxm');
+        if (data) { state = data; render(); toast('nxm:// links now open in Mod Command.'); }
+      }
+      await saveSetting({ nxmBrowserPrompted: true });
+      resolve();
+    };
+    reg.onclick = () => done(true);
+    skip.onclick = () => done(false);
+    modal.classList.remove('hidden');
+  });
+}
+
+async function openBrowserDownload(res, name) {
+  const modId = res.file ? res.file.modId : Number((/\/mods\/(\d+)/.exec(res.url || '') || [])[1]) || null;
+  if (!modId) { openNexusDownload(name, res.url); return; }
+  const key = res.file ? `${modId}:${res.file.fileId}` : `${modId}:*`;
+  const registered = () => !!(state && state.nexus && state.nexus.nxmRegistered);
+  if (!registered() && !(state.settings && state.settings.nxmBrowserPrompted)) await askNxmRegistration();
+  const opened = res.file
+    ? await call('openNexusFilePage', modId, res.file.fileId)
+    : await call('openExternal', res.url);
+  if (!opened) return;
+  clearNexusPending(key);
+  const timer = setTimeout(() => {
+    if (clearNexusPending(key)) toast(`No download arrived from Nexus for “${name}”. Press the button again to retry.`, 'warn', 8000);
+  }, NEXUS_BROWSER_WAIT_MS);
+  nexusPending.set(key, { name, timer });
+  renderNexusPending();
+  if (registered()) {
+    toast(`“${name}” opened in your web browser. Press Slow download there and it installs here.`, 'info', 7000);
+  } else {
+    toast(`“${name}” opened in your web browser, but nxm:// links don't open in Mod Command, so the download can't come back here. Register the handler in Settings → Nexus Mods.`, 'warn', 10000);
+  }
+}
 
 function closeNexusDownload() {
   if (nexusDl.open) panelEvent('close');
@@ -4709,6 +4849,10 @@ window.zc.onEvent((payload) => {
   } else if (payload.type === 'progress') {
     // The strips repaint on the next frame (renderDownloads).
     noteDownload(payload);
+    inlineProgressUpdate(payload); // and the button that started it
+  } else if (payload.type === 'nxm-received') {
+    clearNexusPending(`${payload.modId}:${payload.fileId}`);
+    clearNexusPending(`${payload.modId}:*`);
   }
 });
 

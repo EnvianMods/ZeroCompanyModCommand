@@ -19,6 +19,18 @@
   mod's main download.
 - Your existing mod list loads as before. Nothing is changed or moved.
 
+**Nexus Mods downloads for free accounts**
+- The Nexus panel shows one browser identity on every page, frame and worker,
+  so the Cloudflare check stops looping and the sign-in sticks.
+- Update, Versions, optional files and UE4SS open the exact file's download
+  page instead of the whole Files tab. Install still opens the Files tab.
+- Settings → Nexus Mods → "Where to finish free downloads" can open those
+  pages in your own web browser. A "Waiting for Nexus download" chip shows
+  until the file comes back through nxm://.
+- The button you pressed shows its own download percentage.
+- If the panel's saved sign-in couldn't be read back after a restart, the log
+  and the support report say why.
+
 ## v1.9.24 (2026-11-12)
 
 Released as public 1.0.15.

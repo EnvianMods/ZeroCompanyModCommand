@@ -355,6 +355,16 @@
             </div>
             <div class="setting-row">
               <div class="setting-info">
+                <span class="setting-name">Where to finish free downloads</span>
+                <p class="setting-note dim"><b>In-app panel</b> opens the file’s Nexus Mods page inside Mod Command. <b>My web browser</b> opens it in your default browser instead, where you’re usually signed in already. Press <b>Slow download</b> there and the file comes back here through the nxm:// handler, so nxm:// links must open in Mod Command. Use it if the Nexus check keeps failing in the panel.</p>
+              </div>
+              <select id="set-nexus-via" class="profile-select theme-select" aria-label="Where to finish free downloads">
+                <option value="panel">In-app panel</option>
+                <option value="browser">My web browser</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
                 <span class="setting-name">Browse mods <span class="dim">(use “Mod Manager Download” buttons once registered)</span></span>
               </div>
               <button class="btn ghost" data-url="https://www.nexusmods.com/games/starwarszerocompany/mods">Open Nexus Mods ↗</button>
@@ -875,6 +885,21 @@
   </div>
 
   <div id="toast-stack" class="toast-stack"></div>
+
+  <!-- Free downloads finished in the web browser: one chip per file until its nxm:// arrives. -->
+  <div id="nexus-pending" class="nexus-pending" aria-live="polite"></div>
+
+  <div id="nxm-browser-modal" class="zc-modal hidden">
+    <div class="zc-modal-box">
+      <div class="zc-modal-title">FINISH DOWNLOADS IN YOUR BROWSER</div>
+      <p class="zc-modal-sub">Nexus’s <b>Slow download</b> in your browser hands the file over as an nxm:// link, and nxm:// links don’t open in Mod Command yet, so the download wouldn’t come back here.</p>
+      <p class="zc-modal-sub dim">Registering makes nxm:// links open in Mod Command. It takes them over from any other mod manager on this PC. You can undo it in Settings → Nexus Mods.</p>
+      <div class="zc-modal-actions">
+        <button class="btn ghost" id="btn-nxm-browser-skip">Open the page anyway</button>
+        <button class="btn" id="btn-nxm-browser-register">Register and continue</button>
+      </div>
+    </div>
+  </div>
 
   <div id="progress-toast" class="progress-toast hidden">
     <div id="progress-label" class="progress-label">Downloading…</div>

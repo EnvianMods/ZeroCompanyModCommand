@@ -72,6 +72,7 @@ contextBridge.exposeInMainWorld('zc', {
   nexusRefreshUser: () => invoke('nexus-refresh-user'),
   nexusQuota: () => invoke('nexus-quota'),
   registerNxm: () => invoke('register-nxm'),
+  openNexusFilePage: (modId, fileId) => invoke('open-nexus-file-page', { modId, fileId }),
   unregisterNxm: () => invoke('unregister-nxm'),
   // UE4SS for Star Wars Zero Company (Nexus mod 9) only:
   // installUe4ss() = its current main file | installUe4ss({ nexusFileId: 852 })

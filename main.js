@@ -67,6 +67,7 @@ const { findSevenZip, bundledSevenZip } = require('./lib/archive');
 const nexus = require('./lib/nexus');
 const nexusHttp = require('./lib/nexus-http');
 const nexusBrowser = require('./lib/nexus-browser');
+const webDownloads = require('./lib/web-downloads');
 // Before 'ready': every renderer, cross-site iframe (Cloudflare's challenge
 // frame in the Nexus panel) and worker gets the same identified user agent the
 // persist:nexus session gets below. Without it those surfaces use Electron's
@@ -673,6 +674,26 @@ function takePendingZcaReinstall(modId) {
   return ids.length ? ids : null;
 }
 
+// ---------------------------------------------------------- free-account file pages
+// Where the file is already known (update, versions, optional files, UE4SS),
+// a free account's panel opens at that file's own download page
+// (nexus.fileDownloadPage) instead of the whole Files tab. Install keeps the
+// Files tab: a mod can have several main files and the player picks there.
+// What the click was FOR travels separately: an optional file pressed on a
+// particular mod row must land under that row, and the nxm:// link cannot say
+// so. Entries expire, so a stale one never re-parents a later download.
+const pendingWebDownloads = webDownloads.createPendingWebDownloads();
+
+function embedDownload(modId, fileId, name, { parentId = null } = {}) {
+  const url = nexus.fileDownloadPage(modId, fileId);
+  pendingWebDownloads.remember(modId, fileId, parentId);
+  return { opened: 'embed', url, name, file: { modId: Number(modId), fileId: Number(fileId) } };
+}
+
+function pinPlanToParent(plan, modId, fileId, updates, parentMod) {
+  return webDownloads.pinPlanToParent(plan, store.mods, modId, fileId, updates, parentMod, nexus.updateChain);
+}
+
 // ---------------------------------------------------------- optional files
 // A Nexus mod page offers several downloads. The MAIN file IS the mod; the
 // OPTIONAL / UPDATE / MISCELLANEOUS files are extras meant to sit ALONGSIDE it.
@@ -773,6 +794,11 @@ async function handleNxm(rawUrl) {
     // panel during the download must not turn this into a plain install.
     const migrateIds = link.modId === ue4ssDl.NEXUS_MOD_ID ? null : takePendingZcaReinstall(link.modId);
     if (panelDiary.current) panelDiary.event('nxm', { modId: link.modId, fileId: link.fileId });
+    // Ends the renderer's "Waiting for Nexus download" chip for this file
+    // (free downloads finished in the player's own web browser).
+    sendEvent({ type: 'nxm-received', modId: link.modId, fileId: link.fileId });
+    // Which row asked for it (an optional file's row), taken before the download.
+    const pendingWeb = pendingWebDownloads.take(link.modId, link.fileId);
     const token = await nexusAccessToken();
     sendEvent({ type: 'toast', message: `Nexus download requested (mod ${link.modId})…` });
     let info = null;
@@ -789,12 +815,16 @@ async function handleNxm(rawUrl) {
     const fileName = (fileMeta && fileMeta.file_name) || null;
     const uri = await nexus.downloadLink(link, token);
     const dest = await nexus.downloadToFile(uri, store.stagingDir, fileName, (got, total, dl) => {
-      sendEvent({ type: 'progress', key: `nexus:${link.modId}`, label: info ? info.name : `mod ${link.modId}`, received: got, total, ...dl });
+      sendEvent({ type: 'progress', key: `nexus:${link.modId}:${link.fileId}`, label: info ? info.name : `mod ${link.modId}`, received: got, total, ...dl });
     });
     try {
       // Where does this file belong — is it the mod itself, or an extra that
       // rides alongside the installed main file? (see planNexusInstall)
-      const plan = planNexusInstall(link.modId, link.fileId, filesData, fileMeta);
+      let plan = planNexusInstall(link.modId, link.fileId, filesData, fileMeta);
+      // A free account's click on a specific mod row (an optional file, an
+      // optional file's update): that row is the parent, as on the premium path.
+      const pinnedParent = pendingWeb && pendingWeb.parentId ? store.getMod(pendingWeb.parentId) : null;
+      if (pinnedParent) plan = pinPlanToParent(plan, link.modId, link.fileId, filesData.updates, pinnedParent);
       const version = (fileMeta && fileMeta.version) || (info ? info.version : null);
       const origin = { type: 'nexus', modId: link.modId, fileId: link.fileId, version, category: plan.category, fileName };
       // The UE4SS for Star Wars Zero Company page: keep the current runtime
@@ -2001,6 +2031,8 @@ const handlers = {
     // Renames files in the game: only through set-keep-pak-names.
     delete patch.keepOriginalPakNames;
     if ('theme' in patch && !themes.isTheme(patch.theme)) delete patch.theme;
+    if ('nexusDownloadVia' in patch && !['panel', 'browser'].includes(patch.nexusDownloadVia)) delete patch.nexusDownloadVia;
+    if ('nxmBrowserPrompted' in patch) patch.nxmBrowserPrompted = !!patch.nxmBrowserPrompted;
     Object.assign(store.settings, patch);
     store.save();
     if (patch.theme && win && !win.isDestroyed()) win.setBackgroundColor(themes.themeBackground(patch.theme));
@@ -2197,6 +2229,16 @@ const handlers = {
     const p = map[kind];
     if (!p || !fs.existsSync(p)) throw new Error('That folder does not exist yet.');
     await shell.openPath(p);
+    return true;
+  },
+
+  // Settings -> Nexus Mods -> "Where to finish free downloads" = My web
+  // browser: one file's download page in the system browser (where the player
+  // is usually signed in already). The URL is built here from the two ids, so
+  // the renderer can't open anything else. Its Slow download comes back as
+  // nxm:// through the OS handler (second-instance -> handleNxm).
+  'open-nexus-file-page': async (_e, { modId, fileId } = {}) => {
+    await shell.openExternal(nexus.fileDownloadPage(modId, fileId));
     return true;
   },
 
@@ -2574,16 +2616,10 @@ const handlers = {
     fileId = nexus.nexusId(fileId, 'file');
     const token = await nexusAccessToken();
     if (!nexusUser) { try { mergeNexusUser(await nexus.validateToken(token)); } catch (err) { throw new Error(err.message); } }
-    if (!nexusUser.isPremium) {
-      // Free accounts: the website mints the link. Open the mod's Files page in
-      // the embedded Nexus panel; the nxm handoff installs the file the user
-      // clicks there — no leaving the app.
-      return {
-        opened: 'embed',
-        url: `https://www.nexusmods.com/${nexus.GAME_DOMAIN}/mods/${modId}?tab=files`,
-        name,
-      };
-    }
+    // Free accounts: the website mints the link. The panel opens at exactly
+    // this version's download page; the nxm handoff installs it (handleNxm
+    // applies the same planNexusInstall rules as below).
+    if (!nexusUser.isPremium) return embedDownload(modId, fileId, name);
     const data = await nexus.filesData(modId, token);
     const file = data.files.find((f) => f.file_id === fileId);
     if (!file) throw new Error('That file is no longer listed on the mod page.');
@@ -2680,31 +2716,16 @@ const handlers = {
     if (!nexusUser) { try { mergeNexusUser(await nexus.validateToken(token)); } catch (err) { throw new Error(err.message); } }
     const parentMod = parentId ? store.getMod(parentId) : null;
     if (!nexusUser.isPremium) {
-      return {
-        opened: 'embed',
-        url: `https://www.nexusmods.com/${nexus.GAME_DOMAIN}/mods/${modId}?tab=files`,
-        name: parentMod ? parentMod.name : `mod ${modId}`,
-      };
+      return embedDownload(modId, fileId, parentMod ? parentMod.name : `mod ${modId}`,
+        { parentId: parentMod ? parentMod.id : null });
     }
     const data = await nexus.filesData(modId, token);
     const file = data.files.find((f) => f.file_id === fileId);
     if (!file) throw new Error('That file is no longer listed on the mod page.');
-    let plan = planNexusInstall(modId, fileId, data, file);
-    // The user pressed the button on a specific mod row — that row is the
-    // parent, even when another entry of the same Nexus mod is installed too.
-    if (parentMod && plan.parentId !== parentMod.id) {
-      const child = store.mods.find((m) => m.parentId === parentMod.id
-        && m.origin && m.origin.type === 'nexus' && m.origin.modId === modId
-        && (m.origin.fileId === fileId
-          || (m.origin.fileId != null && nexus.updateChain(data.updates, m.origin.fileId).includes(fileId)))) || null;
-      plan = {
-        ...plan, parentId: parentMod.id, mode: child ? 'replace-child' : 'child',
-        childId: child ? child.id : null, childFileId: child ? child.origin.fileId : null,
-      };
-    }
+    const plan = pinPlanToParent(planNexusInstall(modId, fileId, data, file), modId, fileId, data.updates, parentMod);
     const uri = await nexus.downloadLink({ modId, fileId }, token);
-    const dest = await nexus.downloadToFile(uri, store.stagingDir, file.file_name, (got, total) => {
-      sendEvent({ type: 'progress', label: `${file.name || file.file_name}${file.version ? ` v${file.version}` : ''}`, received: got, total });
+    const dest = await nexus.downloadToFile(uri, store.stagingDir, file.file_name, (got, total, dl) => {
+      sendEvent({ type: 'progress', key: `nexus:${modId}:${fileId}`, label: `${file.name || file.file_name}${file.version ? ` v${file.version}` : ''}`, received: got, total, ...dl });
     });
     try {
       const origin = { type: 'nexus', modId, fileId, version: file.version || null, category: plan.category, fileName: file.file_name || null };
@@ -2952,7 +2973,7 @@ const handlers = {
       const release = await github.latestReleaseFor(origin.repo);
       if (!release) throw new Error('The new release has no installable archive.');
       const dest = await nexus.downloadToFile(release.assetUrl, store.stagingDir, release.assetName, (got, total, dl) => {
-        sendEvent({ type: 'progress', label: mod.name, received: got, total, ...dl });
+        sendEvent({ type: 'progress', key: `github:${origin.repo}`, label: mod.name, received: got, total, ...dl });
       });
       try {
         const res = await engine.replaceOrigin(
@@ -2978,7 +2999,7 @@ const handlers = {
         if (!file) throw new Error('The updated mod has no downloadable main file.');
         const uri = await nexus.downloadLink({ modId: origin.modId, fileId: file.file_id }, token);
         const dest = await nexus.downloadToFile(uri, store.stagingDir, file.file_name, (got, total, dl) => {
-          sendEvent({ type: 'progress', label: mod.name, received: got, total, ...dl });
+          sendEvent({ type: 'progress', key: `nexus:${origin.modId}:${file.file_id}`, label: mod.name, received: got, total, ...dl });
         });
         try {
           const newVersion = file.version || mod.updateInfo.latest;
@@ -3002,9 +3023,12 @@ const handlers = {
         }
         return { updated: true, state: fullState() };
       }
-      // Free account: open the mod page in the embedded Nexus panel; the nxm
-      // link from "Mod Manager Download" replaces the mod in place.
-      return { opened: 'embed', url: mod.updateInfo.url, name: mod.name };
+      // Free account: the panel opens at the update's own download page (the
+      // file the update chain points at); the nxm:// it hands back replaces
+      // the mod in place through handleNxm. An optional file's row keeps its
+      // parent. No file on record (older update info): the Files page.
+      if (!mod.updateInfo.fileId) return { opened: 'embed', url: mod.updateInfo.url, name: mod.name };
+      return embedDownload(origin.modId, mod.updateInfo.fileId, mod.name, { parentId: mod.parentId || null });
     }
     throw new Error('That mod has no update source.');
   },
@@ -3239,9 +3263,10 @@ async function installUe4ssFromNexus(fileId, { auto = false } = {}) {
   const token = await nexusAccessToken();
   if (!nexusUser) { try { mergeNexusUser(await nexus.validateToken(token)); } catch (err) { throw new Error(err.message); } }
   if (!nexusUser.isPremium) {
+    // The panel opens at this file's own download page (embedDownload).
     return {
-      opened: 'embed', url: ue4ssDl.NEXUS_URL, name: ue4ssDl.NEXUS_NAME,
-      hint: 'Press Mod Manager Download on the main file and Mod Command installs it — your UE4SS mods, mods.txt and settings are kept.',
+      ...embedDownload(ue4ssDl.NEXUS_MOD_ID, fileId, ue4ssDl.NEXUS_NAME),
+      hint: 'Press Slow download on the file’s page and Mod Command installs it. Your UE4SS mods, mods.txt and settings are kept.',
     };
   }
   assertGameClosedForUe4ss();

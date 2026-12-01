@@ -322,6 +322,14 @@ automatically for IoStore package inspection; a different copy can be selected i
   the parent removes its children; updating, rolling back or reinstalling the
   parent keeps them under the new copy. Records without `parentId` load as
   top-level mods, with nothing migrated.
+- **Packs**: an archive that holds several mods installs as one pack. The
+  first entry is the pack's row (`packTitle`, the Nexus mod's name or the
+  archive name; Rename on that row renames the pack) and the others are its
+  parts (`grouping:"pack"`). A pack is updated and removed whole. Switching the
+  pack off takes its parts off (`packOff`) and switching it on brings those
+  back; a part switched off by hand stays off. Parts can't be ungrouped.
+  Internal installs (rollback, Import, restore, ZCSDK Runtime) never form a
+  pack.
 - **UE4SS: one source, kept current** — Mod Command installs, updates and
   switches to exactly one UE4SS: Nexus mod 9 **"UE4SS for Star Wars Zero
   Company"** (UE4SS plus this game's signatures, loader settings and helpers;

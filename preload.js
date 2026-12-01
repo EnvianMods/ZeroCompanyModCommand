@@ -19,7 +19,7 @@ contextBridge.exposeInMainWorld('zc', {
   installDropped: (paths) => invoke('install-dropped', paths),
   setModEnabled: (id, enabled, force) => invoke('set-mod-enabled', { id, enabled, force }),
   uninstallMod: (id, force) => invoke('uninstall-mod', { id, force }),
-  renameMod: (id, name) => invoke('rename-mod', { id, name }),
+  renameMod: (id, name, pack) => invoke('rename-mod', { id, name, pack: !!pack }),
   // ZC Unlocked add-on paks installed as plain paks → reinstall as add-ons (source: library | file | nexus)
   reinstallZca: (ids, source) => invoke('reinstall-zca', { ids, source }),
   useOwnUe4ssFolder: (id, force) => invoke('use-own-ue4ss-folder', { id, force }),

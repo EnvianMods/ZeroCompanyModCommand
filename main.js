@@ -819,7 +819,7 @@ async function handleNxm(rawUrl) {
           toastAddonAdopted(installedMods(res));
         }
       } else {
-        const res = await engine.install(dest, { origin, version, parentId: plan.parentId });
+        const res = await engine.install(dest, { origin, version, parentId: plan.parentId, packTitle: info && info.name ? info.name : undefined });
         if (res.pendingFomod) {
           forwardFomod(res, info ? info.name : `mod ${link.modId}`);
         } else if (res.modType === 'ue4ss-runtime') {
@@ -839,7 +839,7 @@ async function handleNxm(rawUrl) {
           }
           const label = mods.length === 1
             ? `Installed “${info && info.name ? info.name : mods[0].name}” from Nexus Mods.`
-            : `Installed ${mods.length} mods from “${info && info.name ? info.name : path.basename(dest)}” — each is its own entry.`;
+            : `Installed ${mods.length} mods from “${info && info.name ? info.name : path.basename(dest)}” as one pack.`;
           sendEvent({ type: 'toast', message: label });
           toastAddonAdopted(mods);
         }
@@ -2031,7 +2031,10 @@ const handlers = {
     log('info', `uninstalled "${name}"${kids ? ` and its ${kids} optional file(s)` : ''}`);
     return fullState();
   },
-  'rename-mod': async (_e, { id, name }) => { engine.rename(id, name); return fullState(); },
+  'rename-mod': async (_e, { id, name, pack }) => {
+    if (pack) engine.renamePack(id, name); else engine.rename(id, name);
+    return fullState();
+  },
 
   // Entries installed as plain paks that are ZC Unlocked add-ons (050_ZCA
   // paks, from builds before the add-on type): reinstall them as add-ons —
@@ -2370,7 +2373,7 @@ const handlers = {
         type: 'nexus', modId, fileId: file.file_id, version: file.version || null,
         category: file.category_name || 'MAIN', fileName: file.file_name || null,
       };
-      const res = await engine.install(dest, { origin, version: file.version || null });
+      const res = await engine.install(dest, { origin, version: file.version || null, packTitle: name || undefined });
       if (res.pendingFomod) {
         forwardFomod(res, name || `mod ${modId}`);
         return { pendingFomod: true, state: fullState() };
@@ -2581,7 +2584,7 @@ const handlers = {
             ? { type: 'nexus', modId, fileId: plan.childFileId }
             : { type: 'nexus', modId },
           dest, origin, file.version || null, { parentId: plan.parentId })
-        : await engine.install(dest, { origin, version: file.version || null, parentId: plan.parentId });
+        : await engine.install(dest, { origin, version: file.version || null, parentId: plan.parentId, packTitle: name || undefined });
       if (res.pendingFomod) {
         forwardFomod(res, name || `mod ${modId}`);
         return { pendingFomod: true, state: fullState() };
@@ -2609,6 +2612,9 @@ const handlers = {
   // ones already installed under this mod marked. Never lists MAIN or
   // OLD_VERSION files — those are version switches, and the ⧗ picker owns them.
   'nexus-optional-files': async (_e, { modId }) => {
+    // (ids from the renderer go into Nexus URLs: whole numbers only)
+    modId = Number(modId);
+    if (!Number.isInteger(modId) || modId <= 0) throw new Error('That is not a Nexus mod id.');
     const token = await nexusAccessToken();
     const data = await nexus.filesData(modId, token);
     let modName = null;
@@ -2650,6 +2656,11 @@ const handlers = {
   // and the nxm:// its "Mod Manager Download" emits lands as a child through
   // handleNxm (same planNexusInstall rules).
   'nexus-install-optional': async (_e, { modId, fileId, parentId }) => {
+    // (ids from the renderer go into Nexus URLs: whole numbers only)
+    modId = Number(modId);
+    if (!Number.isInteger(modId) || modId <= 0) throw new Error('That is not a Nexus mod id.');
+    fileId = Number(fileId);
+    if (!Number.isInteger(fileId) || fileId <= 0) throw new Error('That is not a Nexus file id.');
     const token = await nexusAccessToken();
     if (!nexusUser) { try { mergeNexusUser(await nexus.validateToken(token)); } catch (err) { throw new Error(err.message); } }
     const parentMod = parentId ? store.getMod(parentId) : null;
@@ -2914,7 +2925,12 @@ const handlers = {
   },
 
   'update-mod': async (_e, { id }) => {
-    const mod = store.getMod(id);
+    let mod = store.getMod(id);
+    // A part of a pack: the pack is updated as one, from its parent entry.
+    if (mod && mod.grouping === 'pack' && mod.parentId && store.getMod(mod.parentId)) {
+      const p = store.getMod(mod.parentId);
+      mod = { ...p, updateInfo: p.updateInfo && p.updateInfo.available ? p.updateInfo : mod.updateInfo };
+    }
     if (!mod || !mod.updateInfo || !mod.updateInfo.available) throw new Error('No update is available for that mod.');
     const origin = mod.origin;
     if (origin.type === 'github') {

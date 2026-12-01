@@ -571,11 +571,16 @@ function buildChildRow(child, parent) {
   // still reads OPTIONAL, and looks exactly like a downloaded one. That
   // sameness IS the feature: a manually installed mod is not a second-class row.
   const manual = (child.grouping || 'nexus') === 'manual';
+  // A part of a pack (one archive that held several mods): updated and
+  // removed with its pack.
+  const part = child.grouping === 'pack';
+  const packName = parent.packTitle || parent.name;
   const cat = manual ? 'OPTIONAL' : ((child.origin && child.origin.category) || 'OPTIONAL');
   const chip = document.createElement('span');
-  chip.className = `opt-chip ${manual ? '' : (OPT_CHIP_CLASS[cat] || '')}`;
-  chip.textContent = OPT_CHIP[cat] || cat;
-  chip.title = manual ? 'Grouped by you' : `Nexus file category: ${cat} — an optional download of “${parent.name}”`;
+  chip.className = `opt-chip ${manual || part ? '' : (OPT_CHIP_CLASS[cat] || '')}`;
+  chip.textContent = part ? 'PACK PART' : (OPT_CHIP[cat] || cat);
+  chip.title = part ? `Part of the pack “${packName}” (one download), updated and removed with it`
+    : manual ? 'Grouped by you' : `Nexus file category: ${cat} — an optional download of “${parent.name}”`;
 
   const badge = document.createElement('span');
   badge.className = `mod-badge badge-${child.modType}`;
@@ -592,7 +597,7 @@ function buildChildRow(child, parent) {
     child.version ? `v${child.version}` : null,
     `${child.files.length} file${child.files.length === 1 ? '' : 's'}`,
     child.loadPriority != null ? `priority ${child.loadPriority}` : null,
-    (child.origin && child.origin.fileName) || null,
+    part ? null : ((child.origin && child.origin.fileName) || null),
   ].filter(Boolean).join('  ·  ');
   main.append(name, meta);
 
@@ -646,7 +651,8 @@ function buildChildRow(child, parent) {
   if (zc) row.appendChild(zc);
   const notes = buildNotesChip(child);
   if (notes) row.appendChild(notes);
-  const upd = buildUpdateButton(child);
+  // (a pack part is updated with its pack: the button is on the pack's row)
+  const upd = part ? null : buildUpdateButton(child);
   if (upd) row.appendChild(upd);
   row.appendChild(toggle);
   if (ungroup) row.appendChild(ungroup);
@@ -697,8 +703,12 @@ function renderMods() {
     main.className = 'mod-main';
     const name = document.createElement('div');
     name.className = 'mod-name';
-    name.textContent = mod.name;
     const kids = childrenOfMod(mod.id);
+    // A pack (one archive with several mods): the row carries the pack's name.
+    const packKids = kids.filter((k) => k.grouping === 'pack');
+    const isPack = packKids.length > 0;
+    name.textContent = isPack ? (mod.packTitle || mod.name) : mod.name;
+    if (isPack && mod.packTitle && mod.packTitle !== mod.name) name.title = `Pack of ${packKids.length + 1} mods; this row is also “${mod.name}”`;
     const meta = document.createElement('div');
     meta.className = 'mod-meta';
     const parts = [
@@ -709,7 +719,8 @@ function renderMods() {
       mod.modType === 'ue4ss-mod' && mod.ue4ssFolder ? `folder ${mod.ue4ssFolder}` : null,
       mod.modType === 'zcu-addon' && mod.addonFolder
         ? (mod.addonRoot === 'mods' ? `add-on pack ue4ss\\Mods\\${mod.addonFolder}` : `add-on folder ${mod.addonFolder}`) : null,
-      kids.length ? `+ ${kids.length} optional` : null,
+      isPack ? `pack of ${packKids.length + 1}` : null,
+      kids.length > packKids.length ? `+ ${kids.length - packKids.length} optional` : null,
       mod.sourceArchive || null,
       `installed ${new Date(mod.installedAt).toLocaleDateString()}`,
     ].filter(Boolean);
@@ -725,7 +736,9 @@ function renderMods() {
       const onCount = kids.filter((k) => k.enabled).length;
       caret = document.createElement('button');
       caret.className = 'mod-optional-caret';
-      caret.textContent = `${open ? '▾' : '▸'} ${kids.length} optional file${kids.length === 1 ? '' : 's'}`;
+      caret.textContent = isPack && packKids.length === kids.length
+        ? `${open ? '▾' : '▸'} ${kids.length} more part${kids.length === 1 ? '' : 's'}`
+        : `${open ? '▾' : '▸'} ${kids.length} optional file${kids.length === 1 ? '' : 's'}`;
       caret.title = `${onCount} of ${kids.length} active — click to ${open ? 'collapse' : 'expand'}`;
       caret.addEventListener('click', () => {
         if (optionalOpen.has(mod.id)) optionalOpen.delete(mod.id);
@@ -880,9 +893,10 @@ function renderMods() {
     renameBtn.className = 'btn ghost tiny';
     renameBtn.textContent = 'Rename';
     renameBtn.addEventListener('click', async () => {
-      const name2 = await zcPrompt('NEW DESIGNATION', mod.name);
-      if (!name2 || name2 === mod.name) return;
-      const data = await call('renameMod', mod.id, name2);
+      const current = isPack ? (mod.packTitle || mod.name) : mod.name;
+      const name2 = await zcPrompt('NEW DESIGNATION', current);
+      if (!name2 || name2 === current) return;
+      const data = await call('renameMod', mod.id, name2, isPack);
       if (data) { state = data; render(); toast(`Renamed to “${name2}”`); }
     });
     if (mod.runtimePart) { renameBtn.disabled = true; renameBtn.title = 'A ZCSDK Runtime part keeps its name — it is its folder in ue4ss\\Mods.'; }
@@ -2455,7 +2469,7 @@ function buildBrowseCard(m) {
     tag.textContent = updateEntry ? '⬆ UPDATE READY' : (allOff ? '✓ IN HANGAR · OFF' : '✓ IN HANGAR');
     // Optional files count towards "installed" but are not separate mods — say
     // so, rather than reporting them as extra entries.
-    const optionals = inHangar.filter((x) => x.parentId);
+    const optionals = inHangar.filter((x) => x.parentId && x.grouping !== 'pack');
     const tops = inHangar.filter((x) => !x.parentId);
     const optSuffix = optionals.length ? ` + ${optionals.length} optional file${optionals.length === 1 ? '' : 's'}` : '';
     tag.title = (tops.length === 1

@@ -66,6 +66,12 @@ const { ModEngine, GAME_UNKNOWN_MESSAGE, isZcsdkRuntimeRecord, compareVersions, 
 const { findSevenZip, bundledSevenZip } = require('./lib/archive');
 const nexus = require('./lib/nexus');
 const nexusHttp = require('./lib/nexus-http');
+const nexusBrowser = require('./lib/nexus-browser');
+// Before 'ready': every renderer, cross-site iframe (Cloudflare's challenge
+// frame in the Nexus panel) and worker gets the same identified user agent the
+// persist:nexus session gets below. Without it those surfaces use Electron's
+// default UA and one Cloudflare check sees two identities.
+try { app.userAgentFallback = nexusHttp.identifiedUserAgent(app.userAgentFallback); } catch (_) {}
 const oauth = require('./lib/nexus-oauth');
 const ue4ssDl = require('./lib/ue4ss');
 const zcsdkRt = require('./lib/zcsdk');
@@ -1011,6 +1017,8 @@ function createWindow() {
     },
   });
   win.webContents.once('did-finish-load', runWindowLoadTasks);
+  // The client hints the panel adds come from this window's own Chromium.
+  onWindowLoad(() => nexusBrowser.learnClientHints(win.webContents));
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
 
   // The SDK link hosts a WebContentsView inside THIS window, so it can only be
@@ -1127,7 +1135,10 @@ app.whenReady().then(() => {
   // traffic carries them through lib/nexus-http.js nexusFetch().
   try {
     const ident = nexusHttp.appHeaders();
-    for (const ses of [session.defaultSession, session.fromPartition('persist:nexus')]) nexusHttp.addIdentityToWebSession(ses);
+    nexusHttp.addIdentityToWebSession(session.defaultSession);
+    // The panel also gets Chrome's Sec-CH-UA hints on navigations and worker
+    // requests that lack them (lib/nexus-browser.js).
+    nexusHttp.addIdentityToWebSession(session.fromPartition('persist:nexus'), { extraHeaders: nexusBrowser.withClientHints });
     log('info', `nexus identification: Application-Name="${ident['Application-Name']}" Application-Version="${ident['Application-Version']}"`);
   } catch (err) { log('error', `Nexus identification headers could not be set on the web sessions: ${err.message}`); }
   // The panel's refused Nexus subresources (4xx/5xx), counted per page load so

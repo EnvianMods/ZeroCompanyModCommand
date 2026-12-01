@@ -19,7 +19,7 @@ contextBridge.exposeInMainWorld('zc', {
   installDropped: (paths) => invoke('install-dropped', paths),
   setModEnabled: (id, enabled, force) => invoke('set-mod-enabled', { id, enabled, force }),
   uninstallMod: (id, force) => invoke('uninstall-mod', { id, force }),
-  renameMod: (id, name) => invoke('rename-mod', { id, name }),
+  renameMod: (id, name, pack) => invoke('rename-mod', { id, name, pack: !!pack }),
   // ZC Unlocked add-on paks installed as plain paks → reinstall as add-ons (source: library | file | nexus)
   reinstallZca: (ids, source) => invoke('reinstall-zca', { ids, source }),
   useOwnUe4ssFolder: (id, force) => invoke('use-own-ue4ss-folder', { id, force }),
@@ -42,6 +42,13 @@ contextBridge.exposeInMainWorld('zc', {
   resetStorageDir: () => invoke('reset-storage-dir'),
   nexusFileVersions: (modId) => invoke('nexus-file-versions', { modId }),
   nexusInstallFile: (modId, fileId, name) => invoke('nexus-install-file', { modId, fileId, name }),
+  // Optional files: the extras a mod page offers beside its main download.
+  nexusOptionalFiles: (modId) => invoke('nexus-optional-files', { modId }),
+  nexusInstallOptional: (modId, fileId, parentId) => invoke('nexus-install-optional', { modId, fileId, parentId }),
+  // ...and grouping mods you installed yourself under one of them by hand.
+  groupableMods: (parentId) => invoke('groupable-mods', { parentId }),
+  groupOptional: (childId, parentId) => invoke('group-optional', { childId, parentId }),
+  ungroupOptional: (childId) => invoke('ungroup-optional', { childId }),
   modVersions: (id) => invoke('mod-versions', { id }),
   rollbackVersion: (id, entryId) => invoke('rollback-version', { id, entryId }),
   setUpdateFreeze: (freeze) => invoke('set-update-freeze', { freeze }),
@@ -65,6 +72,7 @@ contextBridge.exposeInMainWorld('zc', {
   nexusRefreshUser: () => invoke('nexus-refresh-user'),
   nexusQuota: () => invoke('nexus-quota'),
   registerNxm: () => invoke('register-nxm'),
+  openNexusFilePage: (modId, fileId) => invoke('open-nexus-file-page', { modId, fileId }),
   unregisterNxm: () => invoke('unregister-nxm'),
   // UE4SS for Star Wars Zero Company (Nexus mod 9) only:
   // installUe4ss() = its current main file | installUe4ss({ nexusFileId: 852 })

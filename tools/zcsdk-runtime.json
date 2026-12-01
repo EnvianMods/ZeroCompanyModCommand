@@ -1,9 +1,9 @@
 {
-  "version": "0.15.2",
+  "version": "0.15.3",
   "bridge": "0.7.3",
-  "loader": "1.8.56",
+  "loader": "1.8.57",
   "file": "ZCSDKRuntime.zip",
-  "sha256": "f1d89c3544e6f91f86b3a83e5119804be8f07171eb0cb55b68c333441ae244dd",
-  "size": 394827,
-  "source": "EnvianMods/ZCSDK-Runtime-Release v0.15.2 asset ZCSDKRuntime_v0.15.2.zip (offline fallback, fetched by build/fetch-tools.js; the app installs the newest release from that repo when online)"
+  "sha256": "26703c414bdbf95b6d5245572e8d6e9c2d278a77f7db8173e0da2cffc459dbcf",
+  "size": 398686,
+  "source": "EnvianMods/ZCSDK-Runtime-Release v0.15.3 asset ZCSDKRuntime_v0.15.3.zip (offline fallback, fetched by build/fetch-tools.js; the app installs the newest release from that repo when online)"
 }

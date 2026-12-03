@@ -34,4 +34,28 @@ exports.default = async function afterPack(context) {
     [FuseV1Options.EnableNodeCliInspectArguments]: false,
   });
   console.log(`  • fuses set on ${path.basename(exe)}: cookie encryption on, NODE_OPTIONS off, --inspect off (RunAsNode kept for the SDK)`);
+
+  if (electronPlatformName === 'linux') wrapLinuxLauncher(exe);
 };
+
+// Linux: Chromium's sandbox needs unprivileged user namespaces. Where the distro
+// blocks them (Ubuntu 23.10+ AppArmor, Debian userns_clone=0) Chromium falls back
+// to the SUID chrome-sandbox helper, which can't be root-owned 4755 inside the
+// AppImage's read-only /tmp/.mount_* mount, so it aborts at start. The launcher
+// keeps the sandbox wherever it can work and adds --no-sandbox only where it can't.
+const LAUNCHER = `#!/bin/sh
+HERE="$(dirname "$(readlink -f "$0")")"
+SB="$HERE/chrome-sandbox"
+if ! unshare -Ur true 2>/dev/null && ! { [ -u "$SB" ] && [ "$(stat -c %u "$SB")" = 0 ]; }; then
+  set -- --no-sandbox "$@"
+fi
+exec "$HERE/$(basename "$0").bin" "$@"
+`;
+
+function wrapLinuxLauncher(exe) {
+  const fs = require('fs');
+  fs.renameSync(exe, `${exe}.bin`);
+  fs.writeFileSync(exe, LAUNCHER);
+  fs.chmodSync(exe, 0o755);
+  console.log(`  • ${path.basename(exe)} is now a sandbox-check launcher for ${path.basename(exe)}.bin`);
+}

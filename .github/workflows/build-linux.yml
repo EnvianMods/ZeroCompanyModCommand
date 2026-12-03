@@ -24,6 +24,14 @@ jobs:
       # publish to GitHub itself and fails without a token; the attach step
       # below handles the release asset.
       - run: npx electron-builder --linux AppImage --publish never
+      # after-pack.js wraps the binary in a sandbox-check launcher; fail the build if that didn't happen.
+      - name: Check sandbox launcher
+        run: |
+          d=release/linux-unpacked
+          sh -n "$d/zero-company-mod-command"
+          head -1 "$d/zero-company-mod-command" | grep -qx '#!/bin/sh'
+          file "$d/zero-company-mod-command.bin" | grep -q ELF
+          if unshare -Ur true 2>/dev/null; then echo "runner allows userns: sandbox kept"; else echo "runner blocks userns: launcher adds --no-sandbox"; fi
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@v4
         with:

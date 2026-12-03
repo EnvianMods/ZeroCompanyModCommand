@@ -32,6 +32,11 @@ jobs:
           head -1 "$d/zero-company-mod-command" | grep -qx '#!/bin/sh'
           file "$d/zero-company-mod-command.bin" | grep -q ELF
           if unshare -Ur true 2>/dev/null; then echo "runner allows userns: sandbox kept"; else echo "runner blocks userns: launcher adds --no-sandbox"; fi
+          # Start the app for 20 s headless; it must not hit Chromium's SUID-sandbox abort.
+          sudo apt-get install -y -qq xvfb > /dev/null
+          xvfb-run -a timeout 20 "$d/zero-company-mod-command" > start.log 2>&1 || true
+          tail -5 start.log
+          ! grep -q "SUID sandbox helper" start.log
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@v4
         with:
